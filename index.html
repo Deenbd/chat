@@ -347,8 +347,8 @@ button{border:none;cursor:pointer;transition:background .18s}
   </div>
 </div>
 <script>
-const API='https://script.google.com/macros/s/AKfycbwBElECjNuxVJHj_cpODhrp8OXzMGqhlAD5zzxD7wo7eUriEPn2eKirodRo-DjmoLAJ/exec';
-const ADMINS=['dev_1767677115148_nbxfegur4','dev_1767683003779_ywv7037na'];
+const API='https://script.google.com/macros/s/AKfycbx05Az_8yhqiLcJh-WizQ8MHp3yitqAgPFXWq2lJofm-P7noQRWRRUowHhL3XG0GEty/exec';
+const ADMINS=['dev_1794839265836_o5fbpuvdb','dev_1798030913954_vdcwnmxra'];
 const GRP='group_tiyuhui';
 const REQ='req_',REQOK='reqaccept_',REQNO='reqdecline_';
 const TGA='tanagaccess_',TGR='tanagrevoke_';
@@ -799,7 +799,7 @@ function updateCL(){
   if(isAdm){
     var um={};
     msgs.forEach(function(msg){
-      if(!ADMINS.includes(msg.deviceId)&&msg.serialId&&!(msg.message||'').startsWith('__')){
+      if(msg.deviceId!==did&&msg.serialId&&!(msg.message||'').startsWith('__')){
         if(!um[msg.serialId])um[msg.serialId]={id:msg.serialId,type:'user',serialId:msg.serialId,name:msg.name,avatar:msg.avatar||'bb.png',lastMsg:msg.message,ts:msg.timestamp};
         else if(new Date(msg.timestamp)>new Date(um[msg.serialId].ts)){um[msg.serialId].lastMsg=msg.message;um[msg.serialId].ts=msg.timestamp}
       }
@@ -899,7 +899,7 @@ function displayChat(cId,cType){
   var box=document.getElementById('box');box.innerHTML='';var f;
   if(cType==='group')f=msgs.filter(function(m){return m.targetSerial===GRP});
   else if(cType==='ggroup')f=msgs.filter(function(m){return m.targetSerial===cId});
-  else if(isAdm&&cType==='user')f=msgs.filter(function(m){return(m.serialId===cId&&(!m.targetSerial||m.targetSerial==='admin'))||(ADMINS.includes(m.deviceId)&&(!m.targetSerial||m.targetSerial===cId))});
+  else if(isAdm&&cType==='user')f=msgs.filter(function(m){return(m.serialId===cId&&(!m.targetSerial||m.targetSerial==='admin'||m.targetSerial===sid))||(m.serialId===sid&&m.targetSerial===cId)||(ADMINS.includes(m.deviceId)&&(!m.targetSerial||m.targetSerial===cId))});
   else if(!isAdm&&cType==='admin')f=msgs.filter(function(m){return(m.serialId===sid&&(!m.targetSerial||m.targetSerial==='admin'))||(ADMINS.includes(m.deviceId)&&(!m.targetSerial||m.targetSerial===sid))});
   else if(cType==='user')f=msgs.filter(function(m){return(m.serialId===sid&&m.targetSerial===cId)||(m.serialId===cId&&m.targetSerial===sid)});
   else{box.innerHTML='<div class="empty">Select a contact to start chatting</div>';return}
@@ -979,6 +979,27 @@ document.getElementById('ngmod').addEventListener('click',function(e){if(e.targe
 document.getElementById('ginvmod').addEventListener('click',function(e){if(e.target.id==='ginvmod')document.getElementById('ginvmod').classList.add('hidden')});
 document.getElementById('ginfomod').addEventListener('click',function(e){if(e.target.id==='ginfomod')document.getElementById('ginfomod').classList.add('hidden')});
 
+const rawFetch=window.fetch.bind(window);
+let askedPw=false;
+function adminLogin(){
+  if(askedPw)return;askedPw=true;
+  const pw=prompt('Admin password:');if(!pw)return;
+  rawFetch(API,{method:'POST',body:JSON.stringify({adminLogin:true,deviceId:did,password:pw})})
+  .then(function(r){return r.json()}).then(function(res){
+    if(res.token){localStorage.setItem('adminToken',res.token);location.reload()}
+    else alert(res.message);
+  }).catch(function(){alert('Network error.')});
+}
+window.fetch=function(url,opt){
+  if(String(url).indexOf(API)!==0||!ADMINS.includes(did))return rawFetch(url,opt);
+  const token=localStorage.getItem('adminToken')||'';
+  if(opt&&opt.body){const d=JSON.parse(opt.body);d.token=token;opt=Object.assign({},opt,{body:JSON.stringify(d)})}
+  else url+='&token='+encodeURIComponent(token);
+  return rawFetch(url,opt).then(function(r){
+    r.clone().json().then(function(res){if(res.status==='auth')adminLogin()}).catch(function(){});
+    return r;
+  });
+};
 init();
 loadMsgs();
 </script>
