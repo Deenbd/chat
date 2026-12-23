@@ -1000,6 +1000,75 @@ window.fetch=function(url,opt){
     return r;
   });
 };
+// ===== মেসেজ ডিলেট: HTML এর "init();" লাইনের ঠিক আগে পেস্ট করুন =====
+const DEL='[[deleted]]';
+function hiddenKeys(){try{return JSON.parse(localStorage.getItem('hiddenMsgs')||'[]')}catch(e){return[]}}
+function msgKey(m){return m.timestamp+'|'+m.serialId}
+function prepareMsgs(){
+  const h=new Set(hiddenKeys());
+  msgs=msgs.filter(function(m){return !h.has(msgKey(m))});
+  msgs.forEach(function(m){if(m.message===DEL){m.message='\uD83D\uDEAB This message was deleted';m.deleted=true}});
+}
+const origUpdateCL=updateCL,origDisplayChat=displayChat,origAppendMsg=appendMsg;
+updateCL=function(){prepareMsgs();origUpdateCL()};
+displayChat=function(id,type){prepareMsgs();origDisplayChat(id,type)};
+appendMsg=function(name,msg,ts,pic,mSer,mDev,avatar){
+  origAppendMsg(name,msg,ts,pic,mSer,mDev,avatar);
+  const m=msgs.find(function(x){return x.timestamp===ts&&x.serialId===mSer});
+  if(!m)return; // এখনো সার্ভারে সেভ হয়নি
+  const bubble=document.getElementById('box').lastChild.querySelector('.c');
+  if(m.deleted){const t=bubble.querySelector('.m');t.style.fontStyle='italic';t.style.opacity='.6'}
+  let timer=null;
+  const stop=function(){clearTimeout(timer)};
+  bubble.addEventListener('contextmenu',function(e){e.preventDefault();stop();openMsgMenu(m,e.clientX,e.clientY)});
+  bubble.addEventListener('touchstart',function(e){
+    const p=e.touches[0],x=p.clientX,y=p.clientY;
+    stop();timer=setTimeout(function(){openMsgMenu(m,x,y)},500);
+  },{passive:true});
+  ['touchend','touchmove','touchcancel'].forEach(function(ev){bubble.addEventListener(ev,stop,{passive:true})});
+};
+
+function closeMsgMenu(){const x=document.getElementById('msgmenu');if(x)x.remove()}
+function openMsgMenu(m,x,y){
+  closeMsgMenu();
+  const menu=document.createElement('div');menu.id='msgmenu';
+  menu.style.cssText='position:fixed;z-index:3000;background:var(--bg-chat);border:1px solid var(--border);border-radius:9px;box-shadow:0 4px 16px rgba(0,0,0,.3);overflow:hidden';
+  function item(label,fn){
+    const b=document.createElement('button');b.textContent=label;
+    b.style.cssText='display:block;width:100%;text-align:left;padding:11px 18px;background:none;color:var(--text-main);font-size:13px';
+    b.onclick=function(){closeMsgMenu();fn()};
+    menu.appendChild(b);
+  }
+  item('Delete for me',function(){deleteForMe(m)});
+  // নিজের মেসেজ হলে তবেই
+  if(m.serialId===sid&&m.deviceId===did&&!m.deleted)item('Delete for everyone',function(){deleteForAll(m)});
+  item('Cancel',function(){});
+  document.body.appendChild(menu);
+  menu.style.left=Math.max(8,Math.min(x,window.innerWidth-menu.offsetWidth-8))+'px';
+  menu.style.top=Math.max(8,Math.min(y,window.innerHeight-menu.offsetHeight-8))+'px';
+}
+document.addEventListener('pointerdown',function(e){if(!e.target.closest('#msgmenu'))closeMsgMenu()});
+
+function redraw(){updateCL();if(selC)displayChat(selC.id,selC.type)}
+function deleteForMe(m){
+  if(!confirm('Delete this message for you?'))return;
+  const h=hiddenKeys();h.push(msgKey(m));
+  localStorage.setItem('hiddenMsgs',JSON.stringify(h));
+  redraw();
+}
+function deleteForAll(m){
+  if(!confirm('Delete this message for everyone?'))return;
+  fetch(API,{method:'POST',body:JSON.stringify({deleteMsg:true,timestamp:m.timestamp,deviceId:did,serialId:sid,name:uname,avatar:uav})})
+  .then(function(r){return r.json()}).then(function(res){
+    if(res.status==='success')loadMsgs(true);
+    else alert('Delete failed: '+(res.message||res.status));
+  }).catch(function(){alert('Network error.')});
+}
+
+// মোবাইলে চেপে ধরলে যেন text select না হয়
+const delStyle=document.createElement('style');
+delStyle.textContent='@media(hover:none){#box .c{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}}';
+document.head.appendChild(delStyle);
 init();
 loadMsgs();
 </script>
