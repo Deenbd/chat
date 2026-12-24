@@ -838,6 +838,7 @@ function updateCL(){
   cl.innerHTML='';
   contacts.forEach(function(c){
     var div=document.createElement('div');div.className='ci';
+    div.dataset.id=c.id;div.dataset.type=c.type;
     if(selC&&selC.id===c.id)div.classList.add('active');
     if(c.pend)div.classList.add('req-pend');
     var onl=c.type==='user'&&online[c.serialId]&&(Date.now()-online[c.serialId].lastSeen<60000);
@@ -1069,6 +1070,181 @@ function deleteForAll(m){
 const delStyle=document.createElement('style');
 delStyle.textContent='@media(hover:none){#box .c{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}}';
 document.head.appendChild(delStyle);
+// ===== মোবাইল মোড + চ্যাট আর্কাইভ/ডিলেট: ডিলেট অংশের পরে, "init();" এর ঠিক আগে পেস্ট করুন =====
+(function(){
+const isMob=function(){return window.innerWidth<=768};
+const $=function(id){return document.getElementById(id)};
+
+/* ---------- মোবাইল ডিজাইন ---------- */
+document.querySelector('meta[name=viewport]').content='width=device-width, initial-scale=1, viewport-fit=cover';
+const css=document.createElement('style');
+css.textContent=`
+body{height:100dvh}
+.mw{animation:none}
+@media(max-width:768px){
+ #header{flex-wrap:nowrap;padding:calc(8px + env(safe-area-inset-top)) 8px 8px}
+ #header h3{white-space:nowrap;font-size:15px}
+ .header-right{flex-wrap:nowrap;overflow-x:auto}
+ .ubadge{padding:3px}.ubadge span{display:none}
+ .hbtn{padding:7px 9px}
+ .back-btn{display:none!important}body.inchat .back-btn{display:block!important}
+ .main-container{position:relative;min-height:0}
+ #sidebar{position:absolute;inset:0;width:100%;height:auto}
+ #chat-area{min-width:0}
+ .ci{padding:13px}
+ .sdbtn{padding:8px 12px;font-size:12px}
+ #box{padding:10px 8px;overscroll-behavior:contain}
+ .c{max-width:82%}.m{font-size:15px}.mav{width:28px;height:28px}
+ .inp{padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
+ input{font-size:16px;min-width:0}
+ #tdisp{font-size:16px;min-width:0}
+ .tkr{flex-wrap:nowrap}#tkr4{flex-wrap:wrap}
+ .tk{flex:1;min-width:0;max-width:38px;height:40px}
+ .ov,.hov,.epov{align-items:flex-end}
+ .mbox,.hbox,.epbox{width:100%;max-width:none;max-height:92dvh;border-radius:16px 16px 0 0;overflow-y:auto}
+}
+@media(hover:none){.ci{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}}
+`;
+document.head.appendChild(css);
+$('m').setAttribute('enterkeyhint','send');
+// Send চাপলে কিবোর্ড যেন বন্ধ না হয়
+document.querySelector('.sbtn').addEventListener('pointerdown',function(e){e.preventDefault()});
+
+// কিবোর্ড খুললে অ্যাপ ছোট হয়ে উপরে থাকবে
+if(window.visualViewport){
+  visualViewport.addEventListener('resize',function(){
+    if(isMob()&&visualViewport.scale<1.05){
+      document.body.style.height=visualViewport.height+'px';
+      window.scrollTo(0,0);
+      $('box').scrollTop=$('box').scrollHeight;
+    }else document.body.style.height='';
+  });
+}
+
+// ফোনের Back বাটনে চ্যাট থেকে লিস্টে ফিরবে
+let inChat=false;
+const origShowSidebar=showSidebar;
+function leaveChat(){inChat=false;document.body.classList.remove('inchat');origShowSidebar()}
+showSidebar=function(){if(inChat)history.back();else leaveChat()};
+window.addEventListener('popstate',function(){if(inChat)leaveChat()});
+window.addEventListener('resize',function(){
+  if(!isMob()){$('sidebar').classList.remove('hm');$('chat-area').classList.remove('hm')}
+  else if(inChat)$('sidebar').classList.add('hm');
+});
+
+/* ---------- আর্কাইভ ও ডিলেট (এই ডিভাইসে) ---------- */
+function load(k){try{return JSON.parse(localStorage.getItem(k)||'{}')}catch(e){return{}}}
+const archived=load('archivedChats'),cleared=load('clearedChats'),removed=load('removedChats');
+let showArch=false;
+function save(){
+  localStorage.setItem('archivedChats',JSON.stringify(archived));
+  localStorage.setItem('clearedChats',JSON.stringify(cleared));
+  localStorage.setItem('removedChats',JSON.stringify(removed));
+}
+// মেসেজটা কোন চ্যাটের
+function chatOf(m){
+  const t=m.targetSerial||'';
+  if((m.message||'').indexOf('__')===0)return null;
+  if(t===GRP||/^g\d{5}$/.test(t))return t;
+  if(t&&t!=='admin'&&!/^\d{4}$/.test(t))return null;
+  const mine=m.serialId===sid;
+  if(isAdm)return mine?t:m.serialId;
+  if(mine)return t===''?'admin':t;
+  if(ADMINS.includes(m.deviceId)&&!ucon[m.serialId])return 'admin';
+  return m.serialId;
+}
+function dropCleared(){
+  msgs=msgs.filter(function(m){const c=cleared[chatOf(m)];return !c||m.timestamp>c});
+}
+
+const prevDisplay=displayChat,prevUpdate=updateCL,prevSelect=selectC;
+let lastShown='';
+displayChat=function(id,type){
+  dropCleared();
+  const box=$('box'),top=box.scrollTop;
+  const up=lastShown===id&&box.scrollHeight-top-box.clientHeight>80;
+  prevDisplay(id,type);
+  if(up)box.scrollTop=top; // পুরোনো মেসেজ পড়ার সময় নিচে লাফ দেবে না
+  lastShown=id;
+};
+selectC=function(id,type){
+  if(removed[id]){delete removed[id];save()}
+  if(isMob()&&!inChat){history.pushState({chat:1},'');inChat=true;document.body.classList.add('inchat')}
+  prevSelect(id,type);
+};
+
+function row(text,fn){
+  const d=document.createElement('div');d.className='ci';
+  d.style.cssText='color:var(--text-main);font-weight:600;font-size:13px';
+  d.textContent=text;d.onclick=fn;return d;
+}
+updateCL=function(){
+  dropCleared();prevUpdate();
+  const cl=$('cl'),has=new Set(msgs.map(chatOf));
+  let count=0;
+  Array.from(cl.querySelectorAll('.ci')).forEach(function(div){
+    const id=div.dataset.id,type=div.dataset.type;
+    if(!id)return;
+    const special=type==='request'||type==='grpinv';
+    const gone=!special&&removed[id]&&!has.has(id);
+    const arch=!special&&!!archived[id];
+    if(arch&&!gone)count++;
+    if(gone||arch!==showArch){div.remove();return}
+    if(!special)bindMenu(div,id);
+  });
+  if(showArch)cl.prepend(row('\u2190 Back to chats',function(){showArch=false;updateCL()}));
+  else if(count)cl.prepend(row('\uD83D\uDCE6 Archived ('+count+')',function(){showArch=true;updateCL()}));
+};
+
+let longPressed=false;
+function bindMenu(div,id){
+  let timer=null,sx=0,sy=0;
+  const stop=function(){clearTimeout(timer)};
+  div.addEventListener('contextmenu',function(e){e.preventDefault();stop();chatMenu(id,e.clientX,e.clientY)});
+  div.addEventListener('touchstart',function(e){
+    longPressed=false;sx=e.touches[0].clientX;sy=e.touches[0].clientY;
+    stop();timer=setTimeout(function(){longPressed=true;chatMenu(id,sx,sy)},500);
+  },{passive:true});
+  div.addEventListener('touchmove',function(e){
+    if(Math.abs(e.touches[0].clientX-sx)>10||Math.abs(e.touches[0].clientY-sy)>10)stop();
+  },{passive:true});
+  div.addEventListener('touchend',function(e){stop();if(longPressed)e.preventDefault()});
+  div.addEventListener('touchcancel',stop);
+}
+function chatMenu(id,x,y){
+  closeMsgMenu();
+  const menu=document.createElement('div');menu.id='msgmenu';
+  menu.style.cssText='position:fixed;z-index:3000;background:var(--bg-chat);border:1px solid var(--border);border-radius:9px;box-shadow:0 4px 16px rgba(0,0,0,.3)';
+  [[archived[id]?'Unarchive chat':'Archive chat',function(){
+      if(archived[id])delete archived[id];else archived[id]=1;
+      save();updateCL();
+    }],
+   ['Delete chat',function(){deleteChat(id)}],
+   ['Cancel',function(){}]
+  ].forEach(function(it){
+    const b=document.createElement('button');b.textContent=it[0];
+    b.style.cssText='display:block;width:100%;text-align:left;padding:13px 20px;background:none;color:var(--text-main);font-size:14px';
+    b.onclick=function(){closeMsgMenu();it[1]()};
+    menu.appendChild(b);
+  });
+  document.body.appendChild(menu);
+  menu.style.left=Math.max(8,Math.min(x,window.innerWidth-menu.offsetWidth-8))+'px';
+  menu.style.top=Math.max(8,Math.min(y,window.innerHeight-menu.offsetHeight-8))+'px';
+}
+function deleteChat(id){
+  if(!confirm('Delete this chat for you? Messages will be cleared on this device.'))return;
+  let last='';
+  msgs.forEach(function(m){if(chatOf(m)===id&&m.timestamp>last)last=m.timestamp});
+  cleared[id]=last||new Date().toISOString();
+  removed[id]=1;delete archived[id];save();
+  if(selC&&selC.id===id){
+    selC=null;lastShown='';
+    $('cchdr').classList.add('hidden');
+    $('box').innerHTML='<div class="empty">Select a chat</div>';
+  }
+  updateCL();
+}
+})();
 init();
 loadMsgs();
 </script>
