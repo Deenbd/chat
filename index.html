@@ -347,7 +347,7 @@ button{border:none;cursor:pointer;transition:background .18s}
   </div>
 </div>
 <script>
-const API='https://script.google.com/macros/s/AKfycby2V49_d1fFyPqdOPejubr77B4XozAFkNtN8kkTn-DbaVeWzLwUGmCA7OV3bNTDOJXcQg/exec';
+const API='https://script.google.com/macros/s/AKfycbwvwiVv9UB7D7nr5cAC5556Qd9qS9DyaO193atutkR3QVvxw4_gNG6WRu-skzF7GtUGNw/exec';
 const ADMINS=['dev_1794839265836_o5fbpuvdb','dev_1798044559742_dw68j8j60'];
 const GRP='group_tiyuhui';
 const REQ='req_',REQOK='reqaccept_',REQNO='reqdecline_';
@@ -1070,6 +1070,7 @@ function deleteForAll(m){
 const delStyle=document.createElement('style');
 delStyle.textContent='@media(hover:none){#box .c{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}}';
 document.head.appendChild(delStyle);
+
 // ===== মোবাইল মোড + চ্যাট আর্কাইভ/ডিলেট: ডিলেট অংশের পরে, "init();" এর ঠিক আগে পেস্ট করুন =====
 (function(){
 const isMob=function(){return window.innerWidth<=768};
@@ -1244,6 +1245,216 @@ function deleteChat(id){
   }
   updateCL();
 }
+})();
+// ===== Sign up / Sign in: mobile-chat অংশের পরে, "init();" এর ঠিক আগে পেস্ট করুন =====
+(function(){
+const $=function(id){return document.getElementById(id)};
+function api(body){return fetch(API,{method:'POST',body:JSON.stringify(body)}).then(function(r){return r.json()})}
+
+// অন্য ডিভাইসে কন্টাক্ট ও গ্রুপ ফিরিয়ে আনা
+const origProcReqs=procReqs;
+procReqs=function(list){
+  list.forEach(function(m){
+    if(m.serialId!==sid)return;
+    let x=(m.targetSerial||'').match(/^reqaccept_(\d{4})$/);
+    if(x&&!ucon[x[1]])ucon[x[1]]={serialId:x[1],name:'User #'+x[1],avatar:'bb.png'};
+    x=(m.targetSerial||'').match(/^grpinvok_(g\d+)$/);
+    if(x&&!myGroups[x[1]])list.forEach(function(c){
+      if(c.targetSerial===x[1]&&c.message.indexOf('__grp_created__:')===0){
+        const g=JSON.parse(c.message.slice(16));
+        g.members.push({serialId:sid,name:uname,avatar:uav});
+        myGroups[x[1]]=g;saveMyGroups();
+      }
+    });
+  });
+  localStorage.setItem('chatContacts',JSON.stringify(ucon));
+  origProcReqs(list);
+};
+
+// New Chat: ID, email বা phone
+const origNewChat=startNewChat;
+function openById(id){const p=window.prompt;window.prompt=function(){return id};try{origNewChat()}finally{window.prompt=p}}
+startNewChat=function(){
+  const q=(prompt('Enter ID, email or phone number:')||'').trim();if(!q)return;
+  if(/^\d{4}$/.test(q))return openById(q);
+  api({auth:'find',q:q,deviceId:did}).then(function(r){
+    if(r.status==='success')openById(r.serialId);else alert(r.message);
+  }).catch(function(){alert('Network error.')});
+};
+
+if(localStorage.getItem('signedIn')){
+  const b=document.createElement('button');b.className='hbtn';b.textContent='Sign out';
+  b.onclick=function(){
+    if(!confirm('Sign out of this device?'))return;
+    const theme=localStorage.getItem('theme');localStorage.clear();
+    if(theme)localStorage.setItem('theme',theme);
+    location.reload();
+  };
+  document.querySelector('.header-right').appendChild(b);
+  return;
+}
+
+loadMsgs=function(){}; // sign in না করা পর্যন্ত মেসেজ লোড হবে না
+const box=document.createElement('div');box.className='ov';box.style.zIndex=2500;
+box.innerHTML='<div class="mbox"><div class="mhdr blue"><h2 id="a-title"></h2></div><div class="mbdy">'
+ +'<input id="a-name" placeholder="Username"><input id="a-id" placeholder="Email or phone number">'
+ +'<input id="a-email" type="email" placeholder="Email"><input id="a-phone" type="tel" placeholder="Phone number">'
+ +'<input id="a-code" inputmode="numeric" placeholder="6-digit code from your email">'
+ +'<input id="a-pw" type="password" placeholder="Password">'
+ +'<div id="a-policy" style="color:var(--text-main);font-size:12px;line-height:1.5">'
+ +'<div style="max-height:130px;overflow-y:auto;border:1px solid var(--border);border-radius:7px;padding:8px">'
+ +'<b>Terms and Privacy Policy</b><br><br><b>1. What we collect:</b> your username, email, phone number, password, messages, profile picture link and last online time.<br><br>'
+ +'<b>2. Why we ask for your phone number and email:</b> so that people who know them can send you a chat request without knowing your ID. The chat starts only if you accept. Other users are not shown your number or email.<br><br>'
+ +'<b>3. Passwords:</b> your actual password is not stored, only a secure hash of it.<br><br>'
+ +'<b>4. Deleting:</b> "Delete for me" removes a message only from your side. "Delete for everyone" removes it from the app for everyone, but it cannot undo what someone has already read or copied.</div>'
+ +'<label><input type="checkbox" id="a-agree" style="flex:none;width:auto"> I have read and agree to this policy.</label></div>'
+ +'<button id="a-go" class="bblue" style="padding:10px;border-radius:21px"></button>'
+ +'<a href="#" id="a-switch"></a><a href="#" id="a-forgot">Forgot password?</a></div></div>';
+document.body.appendChild(box);
+box.querySelector('.mbdy').style.cssText='display:flex;flex-direction:column;gap:9px';
+box.querySelectorAll('.mbdy>input').forEach(function(i){i.style.flex='none'});
+
+let mode='in',codeSent=false;
+const show={in:['id','pw'],up:['name','email','phone','pw','policy'],reset:['email','pw']};
+function render(){
+  ['name','id','email','phone','code','pw','policy'].forEach(function(f){
+    $('a-'+f).style.display=(show[mode].indexOf(f)>-1||(f==='code'&&codeSent))?'':'none';
+  });
+  $('a-title').textContent={in:'Sign in',up:'Create account',reset:'Reset password'}[mode];
+  $('a-go').textContent={in:'Sign in',up:codeSent?'Verify and create':'Sign up',reset:codeSent?'Save new password':'Send code'}[mode];
+  $('a-switch').textContent=mode==='in'?'New here? Create an account':'Back to sign in';
+  $('a-forgot').style.display=mode==='in'?'':'none';
+  $('a-pw').placeholder=mode==='reset'?'New password':'Password';
+}
+function go(m){mode=m;codeSent=false;$('a-code').value='';render()}
+$('a-switch').onclick=function(e){e.preventDefault();go(mode==='in'?'up':'in')};
+$('a-forgot').onclick=function(e){e.preventDefault();go('reset')};
+$('a-email').oninput=function(){if(codeSent){codeSent=false;render()}};
+$('a-go').onclick=function(){
+  const v=function(f){return $('a-'+f).value.trim()};
+  const email=v('email'),pw=$('a-pw').value;
+  if(mode==='up'){
+    if(!v('name')||pw.length<6)return alert('Enter a username and a password of 6+ characters.');
+    if(!email&&!v('phone'))return alert('Please give at least an email or a phone number.');
+    if(!$('a-agree').checked)return alert('Please agree to the policy.');
+  }
+  const needCode=!codeSent&&(mode==='reset'||(mode==='up'&&email));
+  const body=needCode?{auth:'code',email:email,reset:mode==='reset'}:
+    {auth:{in:'login',up:'signup',reset:'reset'}[mode],id:v('id'),name:v('name'),email:email,phone:v('phone'),
+     password:pw,code:v('code'),deviceId:did,serialId:sid,avatar:uav};
+  $('a-go').disabled=true;
+  api(body).then(function(r){
+    $('a-go').disabled=false;
+    if(r.status!=='success')return alert(r.message||'Failed');
+    if(needCode){codeSent=true;render();return alert('Code sent. Check your inbox and Junk folder.')}
+    if(did!==r.deviceId){const t=localStorage.getItem('theme');localStorage.clear();if(t)localStorage.setItem('theme',t)}
+    const set={chatDeviceId:r.deviceId,chatSerialId:r.serialId,chatUserName:r.name,chatUserAvatar:r.avatar,signedIn:'1'};
+    for(const k in set)localStorage.setItem(k,set[k]);
+    if(r.tiyuhui&&!localStorage.getItem('grpReg_tiyuhui'))localStorage.setItem('grpReg_tiyuhui','{}');
+    location.reload();
+  }).catch(function(){$('a-go').disabled=false;alert('Network error.')});
+};
+render();
+})();
+
+// ===== ব্লগ অ্যাড, APK, অ্যাডমিন লোগো, কপি ও সিলেক্ট =====
+(function(){
+const $=function(id){return document.getElementById(id)};
+const BLOG='https://deen-stories.blogspot.com';
+const APK='https://raw.githubusercontent.com/Deenbd/apps/ea243e12dd4eabd1bf1ad89a8470c28c612da67a/Deen_Chat.apk';
+const inApp=/; wv\)/.test(navigator.userAgent);
+function promo(){
+  const d=document.createElement('div');
+  d.style.cssText='padding:8px 10px;display:flex;flex-direction:column;gap:6px;flex-shrink:0';
+  d.innerHTML='<a href="'+BLOG+'" target="_blank" rel="noopener" style="display:block;padding:9px 11px;border-radius:9px;background:var(--bg-user);color:var(--text-main);text-decoration:none;font-size:13px">\uD83D\uDCD6 <b>Deen Stories</b></a>'
+    +(inApp?'':'<a href="'+APK+'" style="font-size:12px;color:#1976d2;text-align:center">\uD83D\uDCF2 Download Android app (APK)</a>');
+  return d;
+}
+$('sidebar').insertBefore(promo(),$('cl'));
+if($('a-go'))$('a-go').parentNode.appendChild(promo());
+
+// Admin Support এ সবসময় logo2.png
+const prevCL=updateCL,prevCCH=updateCCH,prevAppend=appendMsg,prevShow=displayChat,prevMenu=openMsgMenu;
+updateCL=function(){
+  prevCL();
+  $('cl').querySelectorAll('.ci').forEach(function(c){
+    const n=c.querySelector('.ci-name');
+    if(n&&n.textContent.trim()==='Admin Support')c.querySelector('.cav').src='logo2.png';
+  });
+};
+updateCCH=function(id,type){prevCCH(id,type);if(type==='admin')$('cc-av').src='logo2.png'};
+
+/* ---------- কপি ও সিলেক্ট ---------- */
+const picked=new Map();
+let lastChat='';
+const plain=function(m){return (m.message||'').replace(/\[tanag:([a-z])\]/g,'$1')};
+const keyOf=function(m){return m.timestamp+'|'+m.serialId};
+function copy(text){
+  const old=function(){const t=document.createElement('textarea');t.value=text;document.body.appendChild(t);t.select();document.execCommand('copy');t.remove()};
+  if(navigator.clipboard)navigator.clipboard.writeText(text).catch(old);else old();
+}
+appendMsg=function(name,msg,ts,pic,mSer,mDev,avatar){
+  prevAppend.apply(null,arguments);
+  const wrap=$('box').lastChild,b=wrap.querySelector('.c');
+  if(!isAdm&&selC&&selC.type==='admin'&&wrap.classList.contains('them'))wrap.querySelector('.mav').src='logo2.png';
+  const m=msgs.find(function(x){return x.timestamp===ts&&x.serialId===mSer});
+  if(!m)return;
+  b.dataset.key=keyOf(m);
+  if(picked.has(b.dataset.key))b.style.outline='3px solid #ff9800';
+  b.addEventListener('click',function(){if(picked.size)toggle(m,b)});
+};
+// টেক্সট সিলেক্ট থাকা অবস্থায় ৮ সেকেন্ডের রিফ্রেশ সেটা মুছবে না
+displayChat=function(id,type){
+  const s=window.getSelection();
+  if(lastChat===id&&!s.isCollapsed&&$('box').contains(s.anchorNode))return;
+  if(lastChat!==id){picked.clear();bar()}
+  lastChat=id;prevShow(id,type);
+};
+function toggle(m,b){
+  const k=keyOf(m);
+  if(picked.has(k)){picked.delete(k);b.style.outline=''}
+  else{picked.set(k,m);b.style.outline='3px solid #ff9800'}
+  bar();
+}
+function btn(label,fn){
+  const b=document.createElement('button');b.textContent=label;
+  b.style.cssText='display:block;width:100%;text-align:left;padding:11px 18px;background:none;color:var(--text-main);font-size:13px';
+  b.onclick=fn;return b;
+}
+function done(){picked.clear();bar();if(selC)displayChat(selC.id,selC.type)}
+function bar(){
+  let x=$('selbar');if(x)x.remove();
+  if(!picked.size)return;
+  x=document.createElement('div');x.id='selbar';
+  x.style.cssText='display:flex;background:var(--bg-chat);border-top:1px solid var(--border);flex-shrink:0';
+  x.appendChild(btn('Copy ('+picked.size+')',function(){
+    copy(Array.from(picked.values()).sort(function(a,b){return a.timestamp<b.timestamp?-1:1}).map(function(m){return m.name+': '+plain(m)}).join('\n'));
+    done();
+  }));
+  x.appendChild(btn('Delete for me',function(){
+    if(!confirm('Delete selected messages for you?'))return;
+    const h=hiddenKeys();picked.forEach(function(m,k){h.push(k)});
+    localStorage.setItem('hiddenMsgs',JSON.stringify(h));
+    picked.clear();bar();redraw();
+  }));
+  x.appendChild(btn('Cancel',done));
+  $('chat-area').insertBefore(x,document.querySelector('.inp'));
+}
+openMsgMenu=function(m,x,y){
+  const marked=String(window.getSelection());
+  prevMenu(m,x,y);
+  const menu=$('msgmenu');
+  const bubble=function(){return Array.from($('box').querySelectorAll('.c')).find(function(c){return c.dataset.key===keyOf(m)})};
+  const items=[['Copy',function(){copy(marked||plain(m))}],
+    ['Select text',function(){const b=bubble();if(!b)return;b.classList.add('seltext');window.getSelection().selectAllChildren(b.querySelector('.m'))}],
+    ['Select messages',function(){const b=bubble();if(b)toggle(m,b)}]];
+  if(navigator.share)items.push(['Share',function(){navigator.share({text:plain(m)}).catch(function(){})}]);
+  items.reverse().forEach(function(it){menu.prepend(btn(it[0],function(){closeMsgMenu();it[1]()}))});
+  menu.style.top=Math.max(8,Math.min(y,window.innerHeight-menu.offsetHeight-8))+'px';
+};
+const st=document.createElement('style');
+st.textContent='#box .c.seltext{-webkit-user-select:text;user-select:text}';
+document.head.appendChild(st);
 })();
 init();
 loadMsgs();
